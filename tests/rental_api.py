@@ -5,18 +5,19 @@ from faker import Faker
 import random
 from datetime import date, timedelta
 
-from apps.bookings.models import Booking
 from apps.core.enums import TypesHousing, Availability
-from apps.core.users_seed_test import BASE_URL, email_for, EMAIL_ADMIN, PWD_ADMIN
+from apps.core.users_seed_test import email_for
 
 fake = Faker()
 
-def future_time(days=random.randint(3, 5), offset=random.randint(10, 20)):
+
+def future_time(days=4, offset=14):
     start = date.today() + timedelta(days=offset)
     end   = start + timedelta(days=days)
     return str(start), str(end), int(days)
 
-def past_time(days=random.randint(3, 5), offset=random.randint(10, 20)):
+
+def past_time(days=4, offset=14):
     start = date.today() - timedelta(days=offset)
     end   = start + timedelta(days=days)
     return str(start), str(end), days
@@ -27,16 +28,17 @@ class RentalApi:
         self.base_url = base_url.rstrip("/")
         self.sess = requests.Session()
 
+    def as_user(self, username: str):
+        """Keep cookies separate for every seeded user, including the second lessor."""
+        client = RentalApi(self.base_url)
+        client.login(*email_for(username))
+        return client
+
     # AUTH
     def login(self, email: str, password: str):
         """cookie access_token/refresh_token in self.sess.cookies"""
         resp = self.sess.post(f"{self.base_url}/user/login/", json={"email": email, "password": password},
                            allow_redirects=False)
-        # print("LOGIN status:", resp.status_code)
-        # print("SET-COOKIE header:", resp.headers.get("Set-Cookie"))
-        # print("CookieJar get_dict():", self.sess.cookies.get_dict())
-        # for c in self.sess.cookies:
-        #     print("COOKIE:", c.name, c.value, "path=", c.path, "domain=", c.domain)
         assert resp.status_code == 200, resp.text
         return True
 
@@ -66,7 +68,7 @@ class RentalApi:
     # def create_listing(self, owner, is_active: bool = True, **kwargs):
         """Create an listing (lessor/admin required)."""
         title = f"{fake.word().capitalize()} Apartment" if title is None else title
-        guests_max = kwargs.get("quests_max", random.randint(1, 10))
+        guests_max = kwargs.get("guests_max", random.randint(1, 10))
         baby_cribs_max = kwargs.get("baby_cribs_max", random.randint(1, 3))
         has_kitchen = kwargs.get("has_kitchen", random.choice(Availability.values))
         parking_available = kwargs.get("parking_available", random.choice(Availability.values))
@@ -145,10 +147,7 @@ class RentalApi:
     # REVIEWS
     def create_review(self, booking_id, rating: int, comment: str):
         payload = {"booking": str(booking_id), "rating": rating, "comment": comment}
-        resp = self.sess.post(
-            f"{self.base_url}/reviews/",json=payload)
-        assert resp.status_code in (200, 201, 400), resp.text
-        return resp.json()
+        return self.sess.post(f"{self.base_url}/reviews/", json=payload)
 
     def list_reviews(self, listing_id):
         resp = self.sess.get(f"{self.base_url}/reviews/", params={"listing": str(listing_id)})
@@ -163,7 +162,8 @@ class RentalApi:
         return self.sess.post(f"{self.base_url}/reviews/{review_id}/moderate-validate/",
                               json={"is_valid": is_valid})
 
-def create_pending_booking(renter_api: RentalApi, listing_id: str, start: str, end: str, **kwargs: Any) -> Booking:
+
+def create_pending_booking(renter_api: RentalApi, listing_id: str, start: str, end: str, **kwargs: Any) -> int:
     payload = {"listing": str(listing_id), "start_date": start, "end_date": end}
     guests = kwargs.get("guests")
     if guests is not None:
@@ -176,44 +176,13 @@ def create_pending_booking(renter_api: RentalApi, listing_id: str, start: str, e
         if val is not None:
             payload[key] = val
 
-    # resp = renter_api.sess.post(f"{renter_api.base_url}/bookings/", json=payload)
-    # return resp
+    booking = renter_api.create_booking(payload)
+    assert booking["status"] == "pending", booking
+    return booking["id"]
 
-    bk = renter_api.create_booking(payload)
-    # return bk, status_code
-    assert bk["status"] in ("pending", "awaiting_payment", "pending"), bk
-    return bk.get("id", None)
 
-email_lessor, pwd_lessor = email_for("lessor1")
-email_lessor2, pwd_lessor2 = email_for("lessor2")
-email_renter, pwd_renter = email_for("renter1")
-email_renter2, pwd_renter2 = email_for("renter2")
-email_moderator, pwd_moderator = email_for("mod1")
-
-def _login_lessor(email_les=email_lessor):
-    api = RentalApi(BASE_URL)
-    api.login(email_les, pwd_lessor)
-    return api
-
-def _login_renter():
-    api = RentalApi(BASE_URL)
-    api.login(email_renter, pwd_renter)
-    return api
-
-def _login_moderator():
-    api = RentalApi(BASE_URL)
-    api.login(email_moderator, pwd_moderator)
-    return api
-
-def _login_admin():
-    api = RentalApi(BASE_URL)
-    api.login(EMAIL_ADMIN, PWD_ADMIN)
-    return api
-
-def create_listing_as_lessor(title=None, **kwargs) -> RentalApi:
-    lessor = _login_lessor()
-    user_l = lessor.user()
-    code, body = lessor.create_listing(user_l, title, True, **kwargs)
-    assert code in (200, 201), body
+def create_listing_as_lessor(api: RentalApi, title=None, **kwargs):
+    lessor = api.as_user("lessor1")
+    code, body = lessor.create_listing(lessor.user(), title, True, **kwargs)
+    assert code == 201, body
     return lessor, body["id"]
-

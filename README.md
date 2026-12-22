@@ -73,11 +73,10 @@ Wer sich mit E-Mail-Adresse und Passwort über `POST /api/v1/auth/login/` anmeld
 
 ### Integrationstests
 
-Die [Tests](tests/) senden echte HTTP-Anfragen an die laufende API und legen Daten an. Deshalb nur mit einer separaten lokalen Testdatenbank ausführen. Im zweiten Terminal im Projektverzeichnis die Testkonten anlegen und die Tests starten.
+Für die [Integrationstests](tests/) startet pytest-django einen lokalen HTTP-Server auf einem freien Port und legt Rollen und Testkonten in einer separaten Testdatenbank an. Die Tests lassen sich direkt im Projektverzeichnis starten.
 
 ```bash
 source .venv/bin/activate
 export DJANGO_ENV=dev
-python manage.py seed_users
 python -m pytest -q tests
 ```

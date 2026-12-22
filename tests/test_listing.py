@@ -2,101 +2,89 @@ import pytest
 import random
 from faker import Faker
 
-from apps.core.users_seed_test import BASE_URL, email_for
-from .rental_api import RentalApi, create_listing_as_lessor, future_time, _login_renter, _login_admin, _login_lessor
 from apps.core.enums import TypesHousing
+from .rental_api import create_listing_as_lessor, future_time
 
 fake = Faker()
 
-email_lessor2, pwd_lessor2 = email_for("lessor2")
+pytestmark = pytest.mark.integration
 
-@pytest.mark.integration
-def test_create_listing_by_lessor():
+
+def test_create_listing_by_lessor(api):
     # lessor logs in and creates a listing
     start1, end1, days = future_time()
     lessor, listing_id = create_listing_as_lessor(
-        # title,
+        api,
         span_days_min=days,
         span_days_max=days + 30,
-        quests_max=4,
+        guests_max=4,
     )
 
-@pytest.mark.integration
-def test_create_listing_by_renter_negative():
-    # lessor logs in and creates a listing
-    renter = _login_renter()
+
+def test_create_listing_by_renter_negative(api):
+    renter = api.as_user("renter1")
     user_r = renter.user()
     title = None
     code, body = renter.create_listing(user_r, title, True)
     assert code in (403, 404), body
 
-@pytest.mark.integration
-def test_create_listing_by_admin():
+
+def test_create_listing_by_admin(api):
     # ADMIN logs in and creates a listing
-    admin = _login_admin()
+    admin = api.as_user("admin")
     user_a = admin.user()
     title = None
     code, body = admin.create_listing(user_a, title, True)
-    assert code in (200, 201), body
+    assert code == 201, body
+    assert body["owner"] == user_a["id"]
 
-@pytest.mark.integration
-def test_list_listings_public():
+
+def test_list_listings_public(api):
     # Public List (anonymous): Waiting for 200 and list (ACTIVE only)
-    anonymous = RentalApi(BASE_URL)
-    page = anonymous.list_listings(search="apartment", ordering="-created_at", page_size=5)
-    results = page.get("results", page)
-    assert isinstance(results, list)
-
-@pytest.mark.integration
-def test_list_listings_owner():
-    # Public List (anonymous): Waiting for 200 and list (ACTIVE only)
-    anonymous = RentalApi(BASE_URL)
-    page = anonymous.list_listings(ordering="-created_at")
-
-    lessor = _login_lessor(email_lessor2)
-    user_l = lessor.user()
-    title = None
-    code, body = lessor.create_listing(user_l, title, True)
-    page = lessor.list_listings(auth=True, ordering="-created_at")
-
+    page = api.list_listings(search="apartment", ordering="-created_at", page_size=5)
     results = page.get("results", page)
     assert isinstance(results, list)
 
 
-@pytest.mark.integration
-def test_retrieve_active_listing_public():
+def test_list_listings_owner(api):
+    lessor = api.as_user("lessor2")
+    code, body = lessor.create_listing(lessor.user())
+    assert code == 201, body
+    page = lessor.list_listings(ordering="-created_at")
+    assert [row["id"] for row in page["results"]] == [body["id"]]
+
+
+def test_retrieve_active_listing_public(api):
     # Lessor creates an ACTIVE listing
     title = "Test_retrieve_active_listing_public"
     start1, end1, days = future_time()
     lessor, listing_id = create_listing_as_lessor(
-        title,
+        api, title,
         span_days_min=days,
         span_days_max=days + 30,
-        quests_max=4,
+        guests_max=4,
     )
     # Anonymous user can get ACTIVE by ID
-    anonymous = RentalApi(BASE_URL)
-    resp = anonymous.get_listing(listing_id)  # без токена
+    resp = api.get_listing(listing_id)  # без токена
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["id"] == listing_id
     assert body["title"].startswith(title)
 
-@pytest.mark.integration
-def test_retrieve_inactive_listing_visibility():
+
+def test_retrieve_inactive_listing_visibility(api):
     # Lessor creates an INACTIVE listing
     title = "Test_retrieve_inactive_listing_visibility"
-    lessor = _login_lessor()
+    lessor = api.as_user("lessor1")
     user_l = lessor.user()
     status_code, created_listing = lessor.create_listing(user_l, title, False)
     listing_id = created_listing.get("id") or created_listing.get("uuid")
 
     # anonymous should not see
-    anonymous = RentalApi(BASE_URL)
-    user_a = anonymous.get_listing(listing_id)
+    user_a = api.get_listing(listing_id)
     assert user_a.status_code in (403, 404)
     # renter - should not see
-    renter = _login_renter()
+    renter = api.as_user("renter1")
     user_r = renter.get_listing(listing_id)
     assert user_r.status_code in (403, 404)
 
@@ -106,10 +94,9 @@ def test_retrieve_inactive_listing_visibility():
     assert user_owner.json()["id"] == listing_id
 
 
-@pytest.mark.integration
-def test_owner_can_put_listing():
+def test_owner_can_put_listing(api):
     # lessor logs in and creates an ACTIVE listing
-    lessor = _login_lessor()
+    lessor = api.as_user("lessor1")
     user_l = lessor.user()
     title = "Test_owner_can_put_listing"
     status_code, created_listing = lessor.create_listing(user_l, title)
@@ -136,10 +123,10 @@ def test_owner_can_put_listing():
     assert body["title"].startswith(title + " PUT ")
     assert body["is_active"] == False
 
-@pytest.mark.integration
-def test_owner_can_patch_listing():
+
+def test_owner_can_patch_listing(api):
     # lessor logs in and creates an INACTIVE listing
-    lessor = _login_lessor()
+    lessor = api.as_user("lessor1")
     user_l = lessor.user()
     title = "Test_owner_can_patch_listing"
     # lessor create listing with status is_activ=True
@@ -154,10 +141,10 @@ def test_owner_can_patch_listing():
     assert body["title"].startswith(title + " PATCH ")
     assert body["is_active"] == False
 
-@pytest.mark.integration
-def test_update_forbidden_for_renter():
+
+def test_update_forbidden_for_renter(api):
     # lessor logs in and creates an INACTIVE listing
-    lessor = _login_lessor()
+    lessor = api.as_user("lessor1")
     user_l = lessor.user()
     title = "Test_update_forbidden_for_renter"
     status_code, created_listing = lessor.create_listing(user_l, title, True)
@@ -165,7 +152,7 @@ def test_update_forbidden_for_renter():
 
     # renter logs in and tries to update
     # PUT
-    renter = _login_renter()
+    renter = api.as_user("renter1")
     renter_put = renter.update_listing_put(listing_id, {
         "title": f"{title} Hack {fake.word().capitalize()}",
         "description": "???",
