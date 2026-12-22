@@ -11,8 +11,8 @@ class ListingFilter(df.FilterSet):
     price_max = df.NumberFilter(field_name="price", lookup_expr="lte")
     rooms_min = df.NumberFilter(field_name="rooms", lookup_expr="gte")
     rooms_max = df.NumberFilter(field_name="rooms", lookup_expr="lte")
-    guests = df.NumberFilter(field_name="max_guests", lookup_expr="gte")
-    baby_cribs = df.NumberFilter(field_name="max_baby_crib", lookup_expr="gte")
+    guests = df.NumberFilter(field_name="guests_max", lookup_expr="gte")
+    baby_cribs = df.NumberFilter(field_name="baby_cribs_max", lookup_expr="gte")
 
     has_kitchen = df.ChoiceFilter(field_name="has_kitchen", choices=Availability.choices)
     parking_available = df.ChoiceFilter(field_name="parking_available", choices=Availability.choices)
