@@ -1,4 +1,3 @@
-from datetime import datetime
 from rest_framework import generics, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -8,35 +7,15 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
+from .cookies import clear_jwt_cookies, set_jwt_cookie
 from .serializers import UserLoggedInSerializer, RegisterUserSerializer
-from RentalHousing.settings import SECURE_SET_COOKIE
 
 
 def set_jwt_cookies(response, user):
     refresh_token = RefreshToken.for_user(user)
-    access_token = refresh_token.access_token
-    # Sets JWT tokens in cookies.
-    access_expiry = datetime.fromtimestamp(access_token['exp'])
-    refresh_expiry = datetime.fromtimestamp(refresh_token['exp'])
+    set_jwt_cookie(response, "access_token", refresh_token.access_token)
+    set_jwt_cookie(response, "refresh_token", refresh_token)
 
-    response.set_cookie(
-        key='access_token',
-        value=str(access_token),
-        httponly=True,
-        secure=False,
-        samesite='Lax',
-        expires=access_expiry,
-        path='/'
-    )
-    response.set_cookie(
-        key='refresh_token',
-        value=str(refresh_token),
-        httponly=True,
-        secure=False,
-        samesite='Lax',
-        expires=refresh_expiry,
-        path='/'
-    )
 
 @extend_schema(
     description="Register a new user. Role is required. On success sets JWT cookies (access_token, refresh_token).",
@@ -103,37 +82,11 @@ class LoginView(APIView):
         email = request.data.get("email") or request.data.get("username")
         password = request.data.get('password')
         user = authenticate(request, username=email, password=password)
-        # username = request.data.get('username')
-        # password = request.data.get('password')
-        # user = authenticate(request, username=username, password=password)
-        if user:
-            refresh = RefreshToken.for_user(user)
-            access_token = refresh.access_token
-            # Using exp to set cookie expiration time.
-            access_expiry = datetime.fromtimestamp(access_token['exp'])
-            refresh_expiry = datetime.fromtimestamp(refresh['exp'])
-            response = Response(status=status.HTTP_200_OK)
-            response.set_cookie(
-                key='access_token',
-                value=str(access_token),
-                httponly=True,
-                secure=False,
-                samesite='Lax',
-                expires=access_expiry,
-                path='/'
-            )
-            response.set_cookie(
-                key='refresh_token',
-                value=str(refresh),
-                httponly=True,
-                secure=False,
-                samesite='Lax',
-                expires=refresh_expiry,
-                path='/'
-            )
-            return response
-        else:
+        if not user:
             return Response({"detail": "Invalid credentials"}, status=status.HTTP_401_UNAUTHORIZED)
+        response = Response(status=status.HTTP_200_OK)
+        set_jwt_cookies(response, user)
+        return response
 
 
 @extend_schema(
@@ -142,11 +95,8 @@ class LoginView(APIView):
     responses={204: OpenApiResponse(description="Logged out; cookies cleared")},
 )
 class LogoutView(APIView):
-     def post(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
         response = Response(status=status.HTTP_204_NO_CONTENT)
-        # response.delete_cookie('access_token')
-        # response.delete_cookie('refresh_token')
-        response.delete_cookie("access_token", path="/")
-        response.delete_cookie("refresh_token", path="/")
+        clear_jwt_cookies(response)
         return response
 

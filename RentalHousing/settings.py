@@ -14,25 +14,41 @@ from pathlib import Path
 from environ import Env
 from datetime import timedelta
 
-from apps import users
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# ENV end MODE definition
-env = Env(
-    DJANGO_ENV=(str, "dev"),        # dev | prod
-    DEBUG=(bool, False),
-)
+env = Env()
 Env.read_env(BASE_DIR / ".env")
 
-ENV = env("DJANGO_ENV").lower()     # "dev" или "prod"
-DEBUG = env.bool("DEBUG", default=(ENV == "dev"))
+ENV = env("DJANGO_ENV", default="dev").lower()
+if ENV not in {"dev", "prod"}:
+    raise ImproperlyConfigured("DJANGO_ENV must be dev or prod.")
+PRODUCTION = ENV == "prod"
+DEBUG = not PRODUCTION and env.bool("DEBUG", default=True)
 
 PAST_TIME_POSSIBLE = False          # to debug the creation of reviews
-SECURE_SET_COOKIE = False           # if DEBUG else True
+SECRET_KEY = env("SECRET_KEY") if PRODUCTION else env("SECRET_KEY", default="__dev_only_change_me__")
+LOCAL_HOSTS = ["localhost", "127.0.0.1"]
+ALLOWED_HOSTS = [h.strip() for h in env.list("ALLOWED_HOSTS", default=LOCAL_HOSTS) if h.strip()]
+if PRODUCTION and (not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS):
+    raise ImproperlyConfigured("Set ALLOWED_HOSTS to explicit host names in production.")
 
-SECRET_KEY = env("SECRET_KEY", default="__dev_only_change_me__")
+SECURE_SSL_REDIRECT = PRODUCTION
+SESSION_COOKIE_SECURE = PRODUCTION
+CSRF_COOKIE_SECURE = PRODUCTION
+SECURE_SET_COOKIE = PRODUCTION  # JWT access and refresh cookies
+SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=300) if PRODUCTION else 0
+# Exercise the full header on the local TLS stack. Public domains need explicit
+# opt-in after confirming that the entire domain tree can serve HTTPS.
+_local_tls = set(ALLOWED_HOSTS).issubset(LOCAL_HOSTS)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = PRODUCTION and env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=_local_tls)
+SECURE_HSTS_PRELOAD = PRODUCTION and env.bool("SECURE_HSTS_PRELOAD", default=_local_tls)
+
+# Only enable behind a proxy that replaces client-supplied forwarding headers.
+if PRODUCTION and env.bool("TRUST_HTTPS_PROXY", default=False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Application definition
 INSTALLED_APPS = [
@@ -168,22 +184,13 @@ def mysql_conf():
     except KeyError as e:
         raise RuntimeError(f"DB environment variables not found: {e.args[0]}")
 
-DEFAULT_FROM_EMAIL = "no-reply@example.com"
-
-# ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"] if ENV == "dev" else [])
-if ENV == "prod":
-    ALLOWED_HOSTS = [a_hosts.strip() for a_hosts in os.environ.get("ALLOWED_HOSTS", "").split(",") if a_hosts.strip()]
+if PRODUCTION:
     DATABASES = {"default": mysql_conf()}
-    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend' # ?
-    EMAIL_HOST = os.environ["EMAIL_HOST"]
-    EMAIL_PORT = os.environ["EMAIL_PORT"]
-    EMAIL_USE_TLS = os.environ["EMAIL_USE_TLS"]
-    EMAIL_HOST_USER = os.environ["EMAIL_HOST_USER"]
-    EMAIL_HOST_PASSWORD = os.environ["EMAIL_HOST_PASSWORD"]
 else:
-    ALLOWED_HOSTS = [a_hosts.strip() for a_hosts in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if a_hosts.strip()]
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3",}}
-    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+DEFAULT_FROM_EMAIL = "no-reply@example.com"
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [

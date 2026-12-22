@@ -133,6 +133,9 @@ celerybeat.pid
 
 # Environments
 .env
+.env.test
+rentalhousing-local.crt
+/staticfiles/
 .venv
 env/
 venv/

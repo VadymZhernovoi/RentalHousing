@@ -1,0 +1,13 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://:8000 {
+    redir https://localhost:{$HTTPS_PORT}{uri} 308
+}
+
+https://localhost:{$HTTPS_PORT} {
+    tls internal
+    reverse_proxy web:8000
+}

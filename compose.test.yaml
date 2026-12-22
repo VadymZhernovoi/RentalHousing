@@ -1,0 +1,41 @@
+# Independent MySQL instance. The test login only has rights on Django's test schema.
+services:
+  test-db:
+    image: ${MYSQL_TEST_IMAGE:-mysql:8.4}
+    tmpfs:
+      - /var/lib/mysql
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: test_rhqa
+      MYSQL_USER: qa
+      MYSQL_PASSWORD: ${TEST_MYSQL_PASSWORD:?Run scripts/init_env.py --test and use --env-file .env.test}
+    healthcheck:
+      # pytest drops test_rhqa on teardown. Check the server and login, not that disposable schema.
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h127.0.0.1 -uqa -e "SELECT 1" >/dev/null 2>&1']
+      interval: 3s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
+
+  tests:
+    build: .
+    depends_on:
+      test-db:
+        condition: service_healthy
+    environment:
+      DJANGO_ENV: prod
+      SECRET_KEY: ${TEST_SECRET_KEY:?Run scripts/init_env.py --test and use --env-file .env.test}
+      MYSQL_HOST: test-db
+      MYSQL_DATABASE: rhqa
+      MYSQL_USER: qa
+      MYSQL_PASSWORD: ${TEST_MYSQL_PASSWORD:?Run scripts/init_env.py --test and use --env-file .env.test}
+    command:
+      - sh
+      - -ec
+      - |
+        python manage.py collectstatic --noinput --verbosity 0
+        exec python -m pytest -q --tb=short tests
+
+networks:
+  default:
+    internal: true

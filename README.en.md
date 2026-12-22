@@ -7,7 +7,7 @@ A full‑featured backend for a rental housing service: listings, bookings, revi
 ## ✨ Features
 
 - **Authentication & Roles**
-  - Sign‑up / sign‑in via email/username & password.
+  - Sign in with an email address and password.
   - JWT (access/refresh), optional httpOnly cookies.
   - Roles: `lessor` (host), `renter` (guest), `moderator`.
 - **Listings**
@@ -39,80 +39,49 @@ A full‑featured backend for a rental housing service: listings, bookings, revi
 ## 🧱 Tech Stack
 
 - **Python 3.12+/3.13**, **Django 5**, **Django REST Framework**
-- **MySQL 8** (`mysqlclient`)
+- **MySQL 8.4** (`mysqlclient`)
 - **JWT** via `djangorestframework-simplejwt`
-- **django-filter**, **drf-yasg** (Swagger/Redoc)
-- **Docker / Docker Compose**, **Gunicorn**
+- **django-filter**, **drf-spectacular** (Swagger/Redoc)
+- **Docker / Docker Compose**, **Gunicorn**, **Caddy**
 - Tests: **pytest / pytest-django**
 
 ---
 
-## 🚀 Quick Start (Docker)
+## 🚀 Run with Docker Compose and MySQL
 
-1. Create `.env` (example):
-   ```env
-   DJANGO_ENV=prod
-   DEBUG=True
-   SECRET_KEY=your-secret
-   ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0
-   MYSQL=True
-   MYSQL_HOST=127.0.0.1
-   MYSQL_PORT=3306
-   MYSQL_USER=root
-   MYSQL_PASSWORD=passw
-   MYSQL_DATABASE=RentalHousing
-   ```
+Run these commands from the repository root. Skip the first line if you already have a `.env` file.
 
-2. Example `docker-compose.yml`:
-   ```yaml
-   version: "3.9"
-   services:
-     db:
-       image: mysql:8
-       environment:
-         MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
-         MYSQL_DATABASE: ${MYSQL_DATABASE}
-       ports:
-         - "3306:3306"
-       volumes:
-         - dbdata:/var/lib/mysql
-     web:
-       build: .
-       env_file: .env
-       depends_on:
-         - db
-       ports:
-         - "8000:8000"
-   volumes:
-     dbdata:
-   ```
+```bash
+python3 scripts/init_env.py
+docker compose up -d --build --wait
+docker compose exec web python manage.py check --deploy --fail-level WARNING
+```
 
-3. Apply migrations and create a superuser (optional):
-   ```bash
-   docker compose exec web python manage.py migrate
-   docker compose exec web python manage.py createsuperuser
-   ```
+The [setup script](scripts/init_env.py) generates a random Django secret key and two passwords. If `.env` already exists, the script leaves it untouched. Check that it contains your own `SECRET_KEY`, `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`. You can also set `MYSQL_USER` and `MYSQL_DATABASE`. Keep credentials out of Git.
 
-4. Open:
-   - API: `http://localhost:8000/api/v1/`
-   - Swagger: `http://localhost:8000/schema/swagger-ui/`
-   - Redoc: `http://localhost:8000/schema/redoc/`
+[Compose](docker-compose.yaml) sets `DJANGO_ENV=prod` and `MYSQL_HOST=db`. Once MySQL is ready, the app applies migrations, creates missing groups and collects static files. Gunicorn and MySQL are internal to the Docker network. To use phpMyAdmin at `http://localhost:8081`, run `docker compose --profile tools up -d phpmyadmin`.
 
-> **Note:** If you use JWT in httpOnly cookies, make requests against the **same host & scheme** you used for login (don’t mix `localhost` with `127.0.0.1`; `Secure` cookies require HTTPS).
+**Local HTTPS.** Caddy redirects `http://localhost:8000` to `https://localhost:8443`. If the ports are in use, set `HTTP_PORT` and `HTTPS_PORT` in `.env` and adjust the URLs accordingly. For the first request, pass a copy of the local CA certificate to curl. This leaves your system trust store unchanged.
+
+```bash
+docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./rentalhousing-local.crt
+curl --cacert ./rentalhousing-local.crt https://localhost:8443/api/v1/listings/
+rm ./rentalhousing-local.crt
+```
+
+Swagger UI is at `/api/v1/schema/swagger-ui/` and ReDoc at `/api/v1/schema/redoc/`.
+
+**Existing data.** MySQL uses a new named volume. Compose leaves the previous `~/mysql` directory untouched. To migrate old data, export the database separately and test the migration on a copy. Invalid roles or duplicate listings with the same owner, city and address stop the migration. Resolve conflicts before retrying.
+
+**Public deployment.** Configure your domain, a valid certificate and a trusted TLS proxy. Restrict `ALLOWED_HOSTS` to your hostnames. Keep Gunicorn accessible only through the proxy. With `TRUST_HTTPS_PROXY=true`, the proxy must set `X-Forwarded-Proto` itself and overwrite incoming values. For public domains, `SECURE_HSTS_INCLUDE_SUBDOMAINS` and `SECURE_HSTS_PRELOAD` are off by default. Review HTTPS coverage across all subdomains before opting in.
 
 ---
 
 ## 🔑 Authentication (JWT)
 
-- **Register**: `POST /api/v1/auth/register/`
-- **Login**: `POST /api/v1/auth/login/` → sets `access_token` / `refresh_token` httpOnly cookies (or returns tokens in body if configured).
-- **Refresh access**: `POST /api/v1/auth/refresh/`
-- **Logout**: `POST /api/v1/auth/logout/` (clears cookies; optional refresh blacklist).
-
-Example:
-```bash
-curl -H "Authorization: Bearer <ACCESS_TOKEN>" http://localhost:8000/api/v1/user/me/
-```
+- For cookies, use `POST /api/v1/user/register/` or `POST /api/v1/user/login/`. In production, the access and refresh cookies use `Secure`, `HttpOnly` and `SameSite=Lax`. `POST /api/v1/user/logout/` clears both.
+- For bearer tokens, `POST /api/v1/auth/login/` returns a token pair. Send the access token as `Authorization: Bearer <access_token>` and use `POST /api/v1/auth/refresh/` to refresh it.
+- `GET /api/v1/user/me/` returns the signed-in user.
 
 ---
 
@@ -162,46 +131,22 @@ recompute_listing_stats()
 
 ## 🧪 Testing
 
-- **pytest**:
-  ```bash
-  pip install pytest pytest-django
-  # pytest.ini:
-  # [pytest]
-  # DJANGO_SETTINGS_MODULE = django_learn.settings
-  # pythonpath = .
-  pytest -q
-  ```
-- For integration tests with auth, send `Authorization: Bearer <access>` (or rely on cookies with a cookie→header middleware).
+Create separate [test](compose.test.yaml) credentials once. Skip the first line if `.env.test` already exists. The last command removes only the `rentalhousing-qa` test environment.
 
----
-
-## 🐳 Dockerfile (build)
-
-Based on `python:3.13-slim`, installs deps (`default-libmysqlclient-dev`, `pkg-config`, `build-essential`), runs Gunicorn:
-
-```dockerfile
-FROM python:3.13-slim
-RUN apt-get update && apt-get install -y     default-libmysqlclient-dev pkg-config build-essential     && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY . .
-RUN pip install --no-cache-dir -r requirements.txt
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-EXPOSE 8000
-CMD ["gunicorn", "RentalHousing.wsgi:application", "--bind", "0.0.0.0:8000"]
+```bash
+python3 scripts/init_env.py --test
+docker compose -p rentalhousing-qa --env-file .env.test -f compose.test.yaml run --build --rm tests
+docker compose -p rentalhousing-qa --env-file .env.test -f compose.test.yaml down -v
 ```
 
+For SQLite, follow the [local setup](README.md#lokal-mit-sqlite-starten) and run `DJANGO_ENV=dev python -m pytest -q tests` in the virtual environment.
 
 ---
 
 ## 🔧 Troubleshooting
 
-- **`Authentication credentials were not provided.`**
-  - Use the same host/scheme for login and API calls.
-  - If tokens are in httpOnly cookies but DRF expects a header, add a cookie→header middleware or send `Authorization: Bearer`.
-  - Use trailing slashes to avoid 301 redirects that may drop headers.
-- **MySQL in Docker not reachable from host**
-  - Expose port: `ports: "3306:3306"` and connect to `127.0.0.1:3306`.
-  - Container→container: use service name (e.g., `db:3306`).
+- If authentication fails, use the same HTTPS host for login and subsequent requests. Include the trailing slash on each API path.
+- If the app cannot reach MySQL, check `docker compose ps` and `docker compose logs db`. The app uses `db:3306` inside the Docker network.
 - **Installing `mysqlclient` on macOS (Apple Silicon)**
   - `brew install mysql-client pkg-config` and set `PKG_CONFIG_PATH`, `LDFLAGS`, `CPPFLAGS`.
 

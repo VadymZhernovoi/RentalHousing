@@ -91,6 +91,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         user = User.objects.create_user(
             username=validated_data['username'],
             password=validated_data['password'],
+            role=Roles.RENTER,
             email=validated_data.get('email', '')
         )
         return user

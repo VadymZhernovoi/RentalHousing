@@ -3,3 +3,16 @@ db.sqlite3
 .gitignore
 .dockerignore
 logs/
+.git
+.env
+.env.*
+*.key
+*.pem
+*.crt
+.venv
+venv
+**/__pycache__
+.pytest_cache
+staticfiles/
+media/
+db/

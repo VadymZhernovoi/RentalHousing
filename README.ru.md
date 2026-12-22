@@ -7,7 +7,7 @@
 ## ✨ Основные возможности
 
 - **Аутентификация и роли**
-  - Регистрация/вход по e-mail/логину и паролю.
+  - Вход по электронной почте и паролю.
   - JWT (access/refresh), поддержка httpOnly cookies.
   - Роли: `lessor` (арендодатель), `renter` (арендатор), `moderator` (модератор).
 - **Объявления (Listings)**
@@ -39,80 +39,49 @@
 ## 🧱 Технологии
 
 - **Python 3.12+/3.13**, **Django 5**, **Django REST Framework**
-- **MySQL 8** (через `mysqlclient` или PyMySQL)
+- **MySQL 8.4** (`mysqlclient`)
 - **JWT**: `djangorestframework-simplejwt`
-- **django-filter**, **drf-yasg** (Swagger/Redoc)
-- **Docker/Docker Compose**, **Gunicorn**
+- **django-filter**, **drf-spectacular** (Swagger/Redoc)
+- **Docker/Docker Compose**, **Gunicorn**, **Caddy**
 - Тесты: **pytest / pytest-django**
 
 ---
 
-## 🚀 Быстрый старт (локально через Docker)
+## 🚀 Запуск через Docker Compose с MySQL
 
-1. Настройте `.env` (пример):
-   ```env
-   DJANGO_ENV=prod
-   DEBUG=True
-   SECRET_KEY=your-secret
-   ALLOWED_HOSTS=your-host
-   MYSQL=True
-   MYSQL_HOST=your-mysql-host
-   MYSQL_PORT=3306
-   MYSQL_USER=your-user
-   MYSQL_PASSWORD=your-password
-   MYSQL_DATABASE=RentalHousing
-   ```
+Выполните команды из корня репозитория. Если файл `.env` уже есть, пропустите первую строку.
 
-2. Поднимите MySQL и бэкенд (пример `docker-compose.yml`):
-   ```yaml
-   version: "3.9"
-   services:
-     db:
-       image: mysql:8
-       environment:
-         MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
-         MYSQL_DATABASE: ${MYSQL_DATABASE}
-       ports:
-         - "3306:3306"
-       volumes:
-         - dbdata:/var/lib/mysql
-     web:
-       build: .
-       env_file: .env
-       depends_on:
-         - db
-       ports:
-         - "8000:8000"
-   volumes:
-     dbdata:
-   ```
+```bash
+python3 scripts/init_env.py
+docker compose up -d --build --wait
+docker compose exec web python manage.py check --deploy --fail-level WARNING
+```
 
-3. Примените миграции и создайте суперпользователя (если нужно):
-   ```bash
-   docker compose exec web python manage.py migrate
-   docker compose exec web python manage.py createsuperuser
-   ```
+[Скрипт](scripts/init_env.py) генерирует случайный секретный ключ Django и два пароля. Если `.env` уже существует, скрипт оставит его без изменений. Проверьте, что в файле указаны ваши `SECRET_KEY`, `MYSQL_PASSWORD` и `MYSQL_ROOT_PASSWORD`. При необходимости задайте `MYSQL_USER` и `MYSQL_DATABASE`. Не добавляйте секреты в Git.
 
-4. Откройте:
-   - API: `http://localhost:8000/api/v1/`
-   - Swagger: `http://localhost:8000/schema/swagger-ui/`
-   - Redoc: `http://localhost:8000/schema/redoc/`
+[Compose](docker-compose.yaml) задаёт `DJANGO_ENV=prod` и `MYSQL_HOST=db`. Когда MySQL готова, приложение выполняет миграции, создаёт недостающие группы и собирает статические файлы. Gunicorn и MySQL доступны внутри сети Docker. Чтобы открыть phpMyAdmin по адресу `http://localhost:8081`, выполните `docker compose --profile tools up -d phpmyadmin`.
 
-> **Важно:** если используете JWT в httpOnly cookies, логин/запросы проверяйте на одном и том же хосте/схеме (не смешивайте `localhost` и `127.0.0.1`; для `Secure`-кук нужен HTTPS).
+**Локальный HTTPS.** Caddy перенаправляет запросы с `http://localhost:8000` на `https://localhost:8443`. Если порты заняты, задайте `HTTP_PORT` и `HTTPS_PORT` в `.env` и подставьте выбранные порты в адреса. Для первого запроса передайте curl временную копию корневого сертификата Caddy. Устанавливать сертификат в систему не нужно.
+
+```bash
+docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./rentalhousing-local.crt
+curl --cacert ./rentalhousing-local.crt https://localhost:8443/api/v1/listings/
+rm ./rentalhousing-local.crt
+```
+
+Swagger UI доступен по пути `/api/v1/schema/swagger-ui/`, ReDoc — `/api/v1/schema/redoc/`.
+
+**Существующие данные.** MySQL использует новый именованный том. Прежняя папка `~/mysql` остаётся без изменений. Для переноса данных отдельно экспортируйте старую базу и проверьте миграции на копии. Если в базе есть недопустимые роли или дубли объявлений с тем же владельцем, городом и адресом, миграция остановится. Устраните конфликты перед повторным запуском.
+
+**Публичный сервер.** Настройте собственный домен, действующий сертификат и доверенный обратный прокси с TLS. В `ALLOWED_HOSTS` укажите только нужные имена хостов. Оставьте доступ к Gunicorn только через прокси. При `TRUST_HTTPS_PROXY=true` прокси должен сам задавать `X-Forwarded-Proto` и перезаписывать входящие значения. Для публичного домена `SECURE_HSTS_INCLUDE_SUBDOMAINS` и `SECURE_HSTS_PRELOAD` по умолчанию выключены. Перед их включением проверьте HTTPS на всех поддоменах.
 
 ---
 
 ## 🔑 Аутентификация (JWT)
 
-- **Регистрация**: `POST /api/v1/auth/register/`
-- **Логин**: `POST /api/v1/auth/login/` → выставляет `access_token`/`refresh_token` в httpOnly cookies (или вернёт токены в теле, если настроено).
-- **Обновить access по refresh**: `POST /api/v1/auth/refresh/`
-- **Выход**: `POST /api/v1/auth/logout/` (удаление кук, опционально — blacklist refresh).
-
-Пример запроса с заголовком:
-```bash
-curl -H "Authorization: Bearer <ACCESS_TOKEN>" http://localhost:8000/api/v1/user/me/
-```
+- При регистрации через `POST /api/v1/user/register/` и входе через `POST /api/v1/user/login/` сервер устанавливает cookie для обоих токенов. В режиме `prod` они получают флаги `Secure`, `HttpOnly` и `SameSite=Lax`. Запрос `POST /api/v1/user/logout/` удаляет оба файла cookie.
+- Для входа по токену используйте `POST /api/v1/auth/login/`. В ответе придёт пара токенов. Передавайте токен доступа в заголовке `Authorization: Bearer <access_token>`, для обновления используйте `POST /api/v1/auth/refresh/`.
+- Запрос `GET /api/v1/user/me/` возвращает данные текущего пользователя.
 
 ---
 
@@ -163,47 +132,22 @@ recompute_listing_stats()
 
 ## 🧪 Тестирование
 
-- **pytest**:
-  ```bash
-  pip install pytest pytest-django
-  # pytest.ini:
-  # [pytest]
-  # DJANGO_SETTINGS_MODULE = django_learn.settings
-  # pythonpath = .
-  pytest -q
-  ```
-- Для интеграционных тестов с авторизацией используйте заголовок `Authorization: Bearer <access>` (или куки, если настроен middleware).
+Для [тестов](compose.test.yaml) один раз создайте отдельные ключи. Если `.env.test` уже существует, пропустите первую строку. Последняя команда удаляет только тестовое окружение `rentalhousing-qa`.
 
----
-
-## 🐳 Dockerfile (сборка)
-
-Проект собирается на `python:3.13-slim`, устанавливает зависимости (`mysqlclient` требует `default-libmysqlclient-dev`, `pkg-config`, `build-essential`), запускается через Gunicorn:
-
-```dockerfile
-FROM python:3.13-slim
-RUN apt-get update && apt-get install -y     default-libmysqlclient-dev pkg-config build-essential     && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY . .
-RUN pip install --no-cache-dir -r requirements.txt
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-EXPOSE 8000
-CMD ["gunicorn", "RentalHousing.wsgi:application", "--bind", "0.0.0.0:8000"]
+```bash
+python3 scripts/init_env.py --test
+docker compose -p rentalhousing-qa --env-file .env.test -f compose.test.yaml run --build --rm tests
+docker compose -p rentalhousing-qa --env-file .env.test -f compose.test.yaml down -v
 ```
 
-> Для HTTPS используйте реверс-прокси (Nginx/Caddy/Traefik) или AWS ALB с ACM-сертификатом.
+Для SQLite выполните [локальную настройку](README.md#lokal-mit-sqlite-starten), затем запустите `DJANGO_ENV=dev python -m pytest -q tests` в виртуальном окружении.
 
 ---
 
-## 🔧 Траблшутинг
+## 🔧 Устранение неполадок
 
-- **`Authentication credentials were not provided.`**
-  - Убедитесь, что используете **тот же хост** и **схему** для логина и запросов.
-  - Если токены в httpOnly cookies, а DRF ждёт заголовок — добавьте middleware/кастомный аутентификатор или передавайте `Authorization: Bearer`.
-  - Ходите по URL **со слэшем** (чтобы не терять заголовки на 301).
-- **MySQL в Docker не виден с хоста**
-  - Поднимите порт: `ports: "3306:3306"` и подключайтесь к `127.0.0.1:3306`.
-  - Из контейнера к контейнеру — по имени сервиса (например, `db:3306`).
+- Если вход не работает, проверьте, что все запросы идут на один и тот же хост по HTTPS. Сохраняйте завершающий слеш в адресах API.
+- Если нет подключения к MySQL, проверьте `docker compose ps` и `docker compose logs db`. В сети Docker приложение использует адрес `db:3306`.
 - **Установка `mysqlclient` на macOS (M1/M2)**
   - `brew install mysql-client pkg-config` и выставить `PKG_CONFIG_PATH`, `LDFLAGS`, `CPPFLAGS`.
 

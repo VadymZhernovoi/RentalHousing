@@ -1,11 +1,12 @@
 import pytest
 
+from apps.core.enums import Roles
 from apps.listings.models import Listing
 
 
 @pytest.fixture
 def listings(db, django_user_model):
-    owner = django_user_model.objects.create(username="host", email="host@example.test")
+    owner = django_user_model.objects.create(username="host", email="host@example.test", role=Roles.LESSOR)
     for title, guests, cribs, active in (
         ("Small", 1, 2, True),
         ("Double", 2, 0, True),
@@ -27,7 +28,7 @@ def listings(db, django_user_model):
     ({"baby_cribs": 0}, {"Small", "Double", "Family", "Large"}),
 ])
 def test_public_listing_capacity_filters(client, listings, params, expected):
-    response = client.get("/api/v1/listings/", params)
+    response = client.get("/api/v1/listings/", params, secure=True)
     assert response.status_code == 200
     assert {row["title"] for row in response.json()["results"]} == expected
 
@@ -35,6 +36,6 @@ def test_public_listing_capacity_filters(client, listings, params, expected):
 @pytest.mark.django_db
 @pytest.mark.parametrize("field", ["guests", "baby_cribs"])
 def test_invalid_capacity_filter(client, field):
-    response = client.get("/api/v1/listings/", {field: "invalid"})
+    response = client.get("/api/v1/listings/", {field: "invalid"}, secure=True)
     assert response.status_code == 400
     assert field in response.json()

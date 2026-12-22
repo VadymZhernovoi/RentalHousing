@@ -49,11 +49,14 @@ class Listing(TimeStampedModel):
 
     is_active = models.BooleanField(default=True, verbose_name=_("Is active"))
 
-    constraints = [models.UniqueConstraint(fields=["owner", "city", "location"], name="uniq_owner_city_location",),]
-
     class Meta:
         verbose_name = 'Listing'
         verbose_name_plural = 'Listings'
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "city", "location"], name="uniq_owner_city_location",
+            ),
+        ]
         permissions = [
             ("toggle_active_listing", "Can activate/deactivate listing"),
             ("view_inactive_listing", "Can view inactive listings"),

@@ -24,13 +24,11 @@ class Command(BaseCommand):
                     email=data["email"],
                     defaults={
                         "username": data["username"],
+                        "role": data["role"],
                         "first_name": data.get("first_name", ""),
                         "last_name": data.get("last_name", ""),
                     },
                 )
-                # role
-                if hasattr(user, "role"):
-                    setattr(user, "role", data["role"])
                 # group
                 try:
                     group = Group.objects.get(name=data["role"])
@@ -44,7 +42,8 @@ class Command(BaseCommand):
                     created += 1
                     self.stdout.write(self.style.SUCCESS(f"[OK] {data['email']} ({data['role']}) created"))
                 else:
-                    user.save(update_fields=["role"] if hasattr(user, "role") else [])
+                    user.role = data["role"]
+                    user.save(update_fields=["role"])
                     self.stdout.write(self.style.WARNING(f"[SKIP] {data['email']} already there"))
 
         self.stdout.write(self.style.SUCCESS(f"Done. Created Users: {created}/{len(USERS)}"))

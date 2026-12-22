@@ -1,40 +1,84 @@
-# version: '3.8'
 services:
   db:
-    image: mysql
-    container_name: db
+    image: mysql:8.4
     environment:
-      MYSQL_ROOT_PASSWORD: passw
-    ports:
-      - "6033:3306"
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-rentalhousing}
+      MYSQL_USER: ${MYSQL_USER:-rentalapp}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
-      - $HOME/mysql:/var/lib/mysql
-  phpmyadmin:
-    image: phpmyadmin
-    container_name: pma
-    links:
-      - db
-    environment:
-      PMA_HOST: db
-      PMA_PORT: 3306
-      PMA_ARBITRARY: 1
-
-    ports:
-      - 8081:80
-
-    volumes:
-      - ./db:/var/lib/mysql
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h127.0.0.1 -u"$$MYSQL_USER" -D"$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null 2>&1']
+      interval: 3s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
 
   web:
-    build:
-      dockerfile: Dockerfile
-    container_name: myproject
-    ports:
-      - "8000:8000"
-    depends_on:
-      - db
+    build: .
     environment:
-      - DB_HOST=db
+      DJANGO_ENV: prod
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      TRUST_HTTPS_PROXY: "true"
+      SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-300}
+      SECURE_HSTS_INCLUDE_SUBDOMAINS:
+      SECURE_HSTS_PRELOAD:
+      MYSQL_HOST: db
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-rentalhousing}
+      MYSQL_USER: ${MYSQL_USER:-rentalapp}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - |
+        python manage.py check --deploy
+        python manage.py migrate --noinput
+        python manage.py setup_groups --missing-only
+        python manage.py collectstatic --noinput --verbosity 0
+        exec gunicorn RentalHousing.wsgi:application --bind 0.0.0.0:8000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2).close()"]
+      interval: 3s
+      timeout: 5s
+      start_period: 30s
+      retries: 20
+
+  proxy:
+    image: caddy:2-alpine
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      HTTPS_PORT: ${HTTPS_PORT:-8443}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8000}:8000"
+      - "127.0.0.1:${HTTPS_PORT:-8443}:${HTTPS_PORT:-8443}"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/caddy/pki/authorities/local/root.crt && wget -q -O /dev/null http://127.0.0.1:2019/config/"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PMA_HOST: db
+    ports:
+      - "127.0.0.1:8081:80"
 
 volumes:
-  data_base:
+  dbdata:
+  caddydata:
