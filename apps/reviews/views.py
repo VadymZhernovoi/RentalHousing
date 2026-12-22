@@ -9,7 +9,7 @@ from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from .models import Review
 from .serializers import ReviewSerializer
-from ..core.permissions import is_admin
+from ..core.roles import is_admin
 
 # @extend_schema(
 #     summary="List reviews (filter by `listing`).",
@@ -118,7 +118,7 @@ class ReviewListCreateView(viewsets.ModelViewSet):
         return Response({"id": review.id, "is_valid": review.is_valid})
 
     @extend_schema(
-        summary="Add/update owner reply (`owner_comment`). Allowed for listing owner, moderator, or admin.",
+        summary="Add/update owner reply (`owner_comment`). Allowed for the listing owner or an admin.",
         request={"application/json": {"type": "object", "properties": {"owner_comment": {"type": "string"}}}},
         responses={
             200: OpenApiResponse(description="Owner comment saved", response=None),
@@ -129,9 +129,7 @@ class ReviewListCreateView(viewsets.ModelViewSet):
     def owner_comment(self, request, pk=None):
         review = self.get_object()
         user = request.user
-        print(user, user.id, review.listing.owner_id, user.has_perm)
-        if (not (user.has_perm("reviews.owner_comment") or review.listing.owner_id == user.id) and
-                not is_admin(user)):
+        if review.listing.owner_id != user.id and not is_admin(user):
             return Response({"detail": "Forbidden"}, status=status.HTTP_403_FORBIDDEN)
         review.owner_comment = request.data.get("owner_comment", "")
         review.save(update_fields=["owner_comment"])

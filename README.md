@@ -34,7 +34,7 @@ Die [Buchungslogik](apps/bookings/views.py) prüft beim Bestätigen, ob bereits 
 | Aufenthalt abschließen | `POST /api/v1/bookings/{id}/completed/` | Vermieter nach der Abreise |
 | Aufenthalt bewerten | `POST /api/v1/reviews/` | Mieter der gebuchten Wohnung |
 
-Vermieter können auf Bewertungen antworten. Moderatoren können deren Sichtbarkeit ändern. Die [Statistik](apps/statistics/views.py) zeigt unter anderem, nach welchen Begriffen häufig gesucht wird.
+Nur der Vermieter der jeweiligen Wohnung und Administratoren können auf Bewertungen antworten. Moderatoren können Bewertungen als gültig oder ungültig markieren. Die [Statistik](apps/statistics/views.py) zeigt unter anderem, nach welchen Begriffen häufig gesucht wird.
 
 ## Lokal starten
 

@@ -2,6 +2,7 @@ import pytest
 
 from apps.bookings.models import Booking
 from apps.core.enums import StatusBooking
+from apps.reviews.models import Review
 from .rental_api import create_listing_as_lessor, create_pending_booking, future_time, past_time
 
 pytestmark = pytest.mark.integration
@@ -59,6 +60,25 @@ def test_owner_comment_only_for_listing_owner(published_review):
     response = lessor.owner_comment_review(review_id, reply)
     assert response.status_code == 200, response.text
     assert response.json()["owner_comment"] == reply
+
+
+@pytest.mark.parametrize("username", ["lessor2", "renter1", "mod1"])
+def test_non_owner_cannot_overwrite_owner_reply(api, published_review, username):
+    lessor, _, review_id = published_review
+    reply = "The original reply"
+    saved = lessor.owner_comment_review(review_id, reply)
+    assert saved.status_code == 200, saved.text
+
+    response = api.as_user(username).owner_comment_review(review_id, "Replacement")
+    assert response.status_code == 403, response.text
+    assert Review.objects.get(pk=review_id).owner_comment == reply
+
+
+def test_admin_can_reply_to_review(api, published_review):
+    _, _, review_id = published_review
+    response = api.as_user("admin").owner_comment_review(review_id, "Admin reply")
+    assert response.status_code == 200, response.text
+    assert Review.objects.get(pk=review_id).owner_comment == "Admin reply"
 
 
 def test_renter_cannot_moderate_review(published_review):

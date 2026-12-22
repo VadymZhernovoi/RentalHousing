@@ -694,8 +694,8 @@ paths:
         - `ordering`: e.g. `-created_at`, `rating`
 
         POST body: `{booking, rating, comment}` — `listing` will be substituted from `booking`.
-      summary: Add/update owner reply (`owner_comment`). Allowed for listing owner,
-        moderator, or admin.
+      summary: Add/update owner reply (`owner_comment`). Allowed for the listing owner
+        or an admin.
       parameters:
       - in: path
         name: id
@@ -1264,8 +1264,8 @@ paths:
         - `ordering`: e.g. `-created_at`, `rating`
 
         POST body: `{booking, rating, comment}` — `listing` will be substituted from `booking`.
-      summary: Add/update owner reply (`owner_comment`). Allowed for listing owner,
-        moderator, or admin.
+      summary: Add/update owner reply (`owner_comment`). Allowed for the listing owner
+        or an admin.
       parameters:
       - in: path
         name: id
