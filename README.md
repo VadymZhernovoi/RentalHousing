@@ -1,218 +1,83 @@
-# RentalHousing — Django/DRF Backend
+# RentalHousing – REST-API für die Wohnungsvermietung
 
-A full‑featured backend for a rental housing service: listings, bookings, reviews, moderation, rich filtering and statistics. The project runs in Docker, uses MySQL, authenticates with JWT (access/refresh, httpOnly cookies supported), and ships interactive API docs (Swagger/Redoc).
+**Deutsch** · [English](README.en.md) · [Русский](README.ru.md) · [OpenAPI-Schema](schema.yaml)
 
----
+[![RentalHousing – API für Mietwohnungen mit Endpunkten für Inserate, Buchungen und Bewertungen](docs/rentalhousing-de.jpg)](docs/rentalhousing-de.jpg)
 
-## ✨ Features
+Mit RentalHousing können Vermieter Wohnungen inserieren und Buchungsanfragen bearbeiten. Mieter suchen nach passenden Angeboten, fragen ihren Wunschzeitraum an und bewerten nach der Abreise ihren Aufenthalt.
 
-- **Authentication & Roles**
-  - Sign‑up / sign‑in via email/username & password.
-  - JWT (access/refresh), optional httpOnly cookies.
-  - Roles: `lessor` (host), `renter` (guest), `moderator`.
-- **Listings**
-  - CRUD with attributes: price, rooms, housing type, max guests, baby cribs, kitchen, parking, pets, city/district.
-  - Filters & ordering:
-    - `price_min` / `price_max` (>=, <=)
-    - `rooms_min` / `rooms_max` (>=, <=)
-    - `guests` → `max_guests__gte`
-    - `baby_cribs` → `max_baby_crib__gte`
-    - `has_kitchen`, `parking_available`, `pets_possible` (Choice/boolean)
-    - `city`, `district`, `type_housing` (`iexact`)
-    - Ordering by `created_at`, `price`, `rooms`, `max_guests`.
-  - Pagination: **CursorPagination** (default, 6 items/page).
-- **Bookings**
-  - Created by renter, approved by lessor.
-  - Statuses: `pending`, `approved`, `cancelled`, `completed`.
-- **Reviews**
-  - Can be created for completed bookings.
-  - Moderation (`is_valid`) for moderators/admins.
-  - Owner comment (`owner_comment`) for the listing owner.
-- **Statistics**
-  - `ListingView` — per‑listing views (user/session).
-  - `ListingStats` — aggregates: `views_count`, `reviews_count`, `avg_rating`.
-  - `SearchQuery` — actual search requests (keywords + params JSON).
-  - `SearchQueryStats` — aggregated keyword counters.
+Ich habe das Backend im Rahmen meiner Weiterbildung bei ITCareerHub eigenständig entwickelt und als Abschlussprojekt auf Deutsch vorgestellt und verteidigt.
 
----
+## Technischer Stack
 
-## 🧱 Tech Stack
+| Bereich | Technologien und Einsatz |
+| --- | --- |
+| Backend | Python, Django 5.2 und Django REST Framework für die versionierte API unter `/api/v1/`. |
+| Datenhaltung | SQLite für die lokale Entwicklung, MySQL für die Konfiguration mit `DJANGO_ENV=prod`. |
+| Anmeldung und Rechte | Simple JWT für Zugriffs- und Aktualisierungstoken. Django-Gruppen und Berechtigungsprüfungen regeln den Zugriff auf einzelne Objekte. |
+| Suche | django-filter für Preis, Zimmerzahl und Lage. Die API unterstützt Textsuche, Sortierung und seitenweise Ausgabe. |
+| API-Dokumentation | drf-spectacular erzeugt das OpenAPI-Schema für Swagger UI und ReDoc. |
+| Bereitstellung | [Dockerfile](Dockerfile) mit Python 3.13 und Gunicorn. [Docker Compose](docker-compose.yaml) definiert die Dienste für die API, MySQL und phpMyAdmin. |
+| Qualitätssicherung | pytest, pytest-django und Requests für HTTP-Integrationstests. |
 
-- **Python 3.12+/3.13**, **Django 5**, **Django REST Framework**
-- **MySQL 8** (`mysqlclient`)
-- **JWT** via `djangorestframework-simplejwt`
-- **django-filter**, **drf-yasg** (Swagger/Redoc)
-- **Docker / Docker Compose**, **Gunicorn**
-- Tests: **pytest / pytest-django**
+## Von der Anfrage zur bestätigten Buchung
 
----
+Zwei Mieter fragen dieselbe Wohnung für den 10. bis 14. Mai und den 12. bis 16. Mai an. Beide Anfragen sind zunächst offen (`pending`). Bestätigt der Vermieter die erste Anfrage, erhält sie den Status `approved`. Da sich die Zeiträume überschneiden, setzt das System die zweite Anfrage auf `declined`.
 
-## 🚀 Quick Start (Docker)
+Die [Buchungslogik](apps/bookings/views.py) prüft beim Bestätigen, ob bereits eine genehmigte Buchung für den Zeitraum vorliegt. Ein [Django-Signal](apps/bookings/signals.py) lehnt anschließend die übrigen offenen Anfragen ab, die sich mit der bestätigten Buchung überschneiden.
 
-1. Create `.env` (example):
-   ```env
-   DJANGO_ENV=prod
-   DEBUG=True
-   SECRET_KEY=your-secret
-   ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0
-   MYSQL=True
-   MYSQL_HOST=127.0.0.1
-   MYSQL_PORT=3306
-   MYSQL_USER=root
-   MYSQL_PASSWORD=passw
-   MYSQL_DATABASE=RentalHousing
-   ```
+| Aktion | HTTP-Anfrage | Wer führt sie aus? |
+| --- | --- | --- |
+| Aktive Inserate durchsuchen | `GET /api/v1/listings/` | Auch ohne Anmeldung möglich |
+| Buchung anfragen | `POST /api/v1/bookings/` | Mieter |
+| Anfrage bestätigen | `POST /api/v1/bookings/{id}/approve/` | Vermieter der Wohnung |
+| Aufenthalt abschließen | `POST /api/v1/bookings/{id}/completed/` | Vermieter nach der Abreise |
+| Aufenthalt bewerten | `POST /api/v1/reviews/` | Mieter der gebuchten Wohnung |
 
-2. Example `docker-compose.yml`:
-   ```yaml
-   version: "3.9"
-   services:
-     db:
-       image: mysql:8
-       environment:
-         MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
-         MYSQL_DATABASE: ${MYSQL_DATABASE}
-       ports:
-         - "3306:3306"
-       volumes:
-         - dbdata:/var/lib/mysql
-     web:
-       build: .
-       env_file: .env
-       depends_on:
-         - db
-       ports:
-         - "8000:8000"
-   volumes:
-     dbdata:
-   ```
+Vermieter können auf Bewertungen antworten. Moderatoren können deren Sichtbarkeit ändern. Die [Statistik](apps/statistics/views.py) zeigt unter anderem, nach welchen Begriffen häufig gesucht wird.
 
-3. Apply migrations and create a superuser (optional):
-   ```bash
-   docker compose exec web python manage.py migrate
-   docker compose exec web python manage.py createsuperuser
-   ```
+## Lokal starten
 
-4. Open:
-   - API: `http://localhost:8000/api/v1/`
-   - Swagger: `http://localhost:8000/schema/swagger-ui/`
-   - Redoc: `http://localhost:8000/schema/redoc/`
+Für den Einstieg genügt Python 3.12 mit SQLite. Die folgenden Befehle für macOS und Linux lassen den nur für MySQL benötigten Treiber weg. Die [Abhängigkeiten](requirements.txt) bleiben im Repository unverändert.
 
-> **Note:** If you use JWT in httpOnly cookies, make requests against the **same host & scheme** you used for login (don’t mix `localhost` with `127.0.0.1`; `Secure` cookies require HTTPS).
-
----
-
-## 🔑 Authentication (JWT)
-
-- **Register**: `POST /api/v1/auth/register/`
-- **Login**: `POST /api/v1/auth/login/` → sets `access_token` / `refresh_token` httpOnly cookies (or returns tokens in body if configured).
-- **Refresh access**: `POST /api/v1/auth/refresh/`
-- **Logout**: `POST /api/v1/auth/logout/` (clears cookies; optional refresh blacklist).
-
-Example:
 ```bash
-curl -H "Authorization: Bearer <ACCESS_TOKEN>" http://localhost:8000/api/v1/user/me/
+git clone https://github.com/VadymZhernovoi/RentalHousing.git
+cd RentalHousing
+python3.12 -m venv .venv
+source .venv/bin/activate
+grep -v '^mysqlclient==' requirements.txt > .venv/requirements-dev.txt
+python -m pip install -r .venv/requirements-dev.txt
+export DJANGO_ENV=dev
+python manage.py migrate
+python manage.py setup_groups
+python manage.py runserver 127.0.0.1:8000
 ```
 
----
+Die interaktive Dokumentation ist unter `http://127.0.0.1:8000/api/v1/schema/swagger-ui/` erreichbar. ReDoc liegt unter `/api/v1/schema/redoc/`.
 
-## 🧭 Key Endpoints (excerpt)
+### Erste Abfrage
 
-- **Listings**
-  - `GET /api/v1/listings/?price_min=50&price_max=150&rooms_min=2&guests=3&has_kitchen=true&city=Berlin&ordering=-created_at`
-  - `POST /api/v1/listings/` — create (role `lessor`)
-- **Bookings**
-  - `POST /api/v1/bookings/` — create (role `renter`)
-  - `POST /api/v1/bookings/{id}/approve/` — approve (role `lessor`)
-- **Reviews**
-  - `POST /api/v1/reviews/` — create for completed booking
-  - `POST /api/v1/reviews/{id}/moderate-validate/` — set `is_valid=true/false` (moderator/admin)
-  - `POST /api/v1/reviews/{id}/owner-comment` — set `owner_comment` (listing owner/admin)
-  - `GET  /api/v1/reviews/{id}/` — detail (mind the trailing slash)
-- **Statistics**
-  - `ListingView` is recorded when a listing page is viewed.
-  - `ListingStats` recalculated from views & reviews.
-  - `SearchQuery` stores performed searches (keywords + params).
-  - `SearchQueryStats` aggregates keyword counts.
+In einem zweiten Terminal nach Wohnungen mit mindestens zwei Zimmern und einem Preis bis 120 suchen. Die günstigsten Angebote erscheinen zuerst.
 
----
-
-## 📊 Seeding / Recompute Stats
-
-Management command (example):
 ```bash
-# generate views & searches, then recompute aggregates
-python manage.py seed_stats
+curl 'http://127.0.0.1:8000/api/v1/listings/?rooms_min=2&price_max=120&ordering=price&page_size=5'
 ```
 
-Or call functions in shell:
-```python
-from your_app.management.commands.seed_stats import (
-    seed_listing_views, seed_search_queries,
-    recompute_search_query_stats, recompute_listing_stats,
-)
+Eine frische Datenbank liefert HTTP 200 mit einer leeren Trefferliste.
 
-seed_listing_views(50)
-seed_search_queries(25)
-recompute_search_query_stats()
-recompute_listing_stats()
+```json
+{"count": 0, "next": null, "previous": null, "results": []}
 ```
 
----
+Wer sich mit E-Mail-Adresse und Passwort über `POST /api/v1/auth/login/` anmeldet, erhält ein Tokenpaar. Für geschützte Anfragen wird das Zugriffstoken im Header `Authorization: Bearer <access_token>` übermittelt.
 
-## 🧪 Testing
+### Integrationstests
 
-- **pytest**:
-  ```bash
-  pip install pytest pytest-django
-  # pytest.ini:
-  # [pytest]
-  # DJANGO_SETTINGS_MODULE = django_learn.settings
-  # pythonpath = .
-  pytest -q
-  ```
-- For integration tests with auth, send `Authorization: Bearer <access>` (or rely on cookies with a cookie→header middleware).
+Die [Tests](tests/) senden echte HTTP-Anfragen an die laufende API und legen Daten an. Deshalb nur mit einer separaten lokalen Testdatenbank ausführen. Im zweiten Terminal im Projektverzeichnis die Testkonten anlegen und die Tests starten.
 
----
-
-## 🐳 Dockerfile (build)
-
-Based on `python:3.13-slim`, installs deps (`default-libmysqlclient-dev`, `pkg-config`, `build-essential`), runs Gunicorn:
-
-```dockerfile
-FROM python:3.13-slim
-RUN apt-get update && apt-get install -y     default-libmysqlclient-dev pkg-config build-essential     && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY . .
-RUN pip install --no-cache-dir -r requirements.txt
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-EXPOSE 8000
-CMD ["gunicorn", "RentalHousing.wsgi:application", "--bind", "0.0.0.0:8000"]
+```bash
+source .venv/bin/activate
+export DJANGO_ENV=dev
+python manage.py seed_users
+python -m pytest -q tests
 ```
-
-
----
-
-## 🔧 Troubleshooting
-
-- **`Authentication credentials were not provided.`**
-  - Use the same host/scheme for login and API calls.
-  - If tokens are in httpOnly cookies but DRF expects a header, add a cookie→header middleware or send `Authorization: Bearer`.
-  - Use trailing slashes to avoid 301 redirects that may drop headers.
-- **MySQL in Docker not reachable from host**
-  - Expose port: `ports: "3306:3306"` and connect to `127.0.0.1:3306`.
-  - Container→container: use service name (e.g., `db:3306`).
-- **Installing `mysqlclient` on macOS (Apple Silicon)**
-  - `brew install mysql-client pkg-config` and set `PKG_CONFIG_PATH`, `LDFLAGS`, `CPPFLAGS`.
-
----
-
-## 📜 License
-
-BSD-3-Clause (see `LICENSE` if provided).
-
----
-
-## 📫 Contact
-
-Questions / PRs / feedback — open an issue or reach out via the repository.
